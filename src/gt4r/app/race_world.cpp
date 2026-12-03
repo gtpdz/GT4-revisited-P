@@ -34,6 +34,7 @@
 #include "gt4r/race/mod_car_body.h"
 #include "gt4r/race/pit_scene.h"
 #include "gt4r/race/road_reflection.h"
+#include "gt4r/race/shadow_mask.h"
 #include "gt4r/race/sections.h"
 #include "gt4r/race/start_rule.h"
 #include "gt4r/sim/rules_drive.h"
@@ -102,6 +103,8 @@ struct RaceWorld::Impl {
     // The afterfire's flames and their glow on the road (race/after_fire.mdl under the course's color and sizes), drawn as the
     // cars' sounds start them.
     std::unique_ptr<race::ExhaustFlameLook> flame_look;
+    // The thrown shadows' clear and darkening over the view (each point darkened once: race/shadow_mask.h).
+    std::unique_ptr<race::ShadowMask> shadow_mask;
     // What each of the screen's views keeps from picture to picture: the race's one view, or a split screen's two.
     struct ViewState {
         gt3r::race::SceneryFade fade; // the scenery models it draws (GT4's list, models coming and going dithered: docs/formats/course.md "Visibility lists")
@@ -328,6 +331,7 @@ RaceWorld::RaceWorld(App& app, const WorldSetup& setup) : app_(app), setup_(setu
                 sh.shear = RVec{std::sin(az), 0, std::cos(az)} * (env.shadow_len * std::cos(el));
                 sh.headlamps = night_ ? env.headlamp_pool : 0.0f;
                 visual->set_shadow(sh);
+                if (!m.shadow_mask) m.shadow_mask = std::make_unique<race::ShadowMask>(gpu, sh.rgb);
             }
         }
         visual->set_road(&course_->road());
@@ -1501,14 +1505,19 @@ RaceWorld::Scene RaceWorld::collect(std::span<const race::CarState> cars, const 
     race::scenery_multiply(m.items, 0, s.wet_at, course_->scenery_fix());
     const size_t n = cars_hidden_ ? 0 : std::min(cars.size(), car_visuals_.size());
     m.lights.resize(n);
+    std::vector<render::DrawItem> shadow_masks;
+    std::vector<render::DrawItem> under; // the shadows under the cars and the headlamps' light: after the thrown ones
     for (size_t i = 0; i < n; ++i) {
         const RVec at{cars[i].position.x, cars[i].position.y, cars[i].position.z};
         m.lights[i] = race::car_light(course_->road(), env, at, at.y + 1.0f);
         // A car's shadows go with its body: the in-car view's own car has none (docs/formats/camera.md "In-car view").
         if (int(i) == hidden) continue;
         const race::CarVisual::ShadowView shadow_view{pose.eye, pose.near};
-        car_visuals_[i]->add_shadow_items(m.items, cars[i], &m.lights[i], &shadow_view);
+        car_visuals_[i]->add_shadow_items(m.shadow_mask ? under : m.items, cars[i], &m.lights[i], &shadow_view,
+                                          m.shadow_mask ? &shadow_masks : nullptr);
     }
+    if (m.shadow_mask) m.shadow_mask->add_items(m.items, pose.view, pose.near, shadow_masks);
+    m.items.insert(m.items.end(), under.begin(), under.end());
     // The afterfire's glow on the road under each exhaust end, with the shadows.
     const auto flames_of = [&](size_t i) -> const race::ExhaustFlames* {
         if (!m.flame_look || !m.sound || int(i) == hidden) return nullptr;

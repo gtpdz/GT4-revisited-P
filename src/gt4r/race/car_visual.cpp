@@ -968,7 +968,7 @@ bool CarVisual::upload_one() {
 
 void CarVisual::set_shadow(const Shadow& s) {
     shadow_look_ = s;
-    shadow_depth_.reset();
+    shadow_depth_.reset(), shadow_mask_.reset();
     if (s.on && s.depth_pass && !shadow_src_[0].meshes.empty()) {
         scene::Model m = shadow_src_[0];
         for (scene::Mesh& mesh : m.meshes)
@@ -1013,6 +1013,11 @@ void CarVisual::set_shadow(const Shadow& s) {
             }
         }
         shadow_[k] = std::make_unique<render::GpuModel>(*ctx_, m);
+        if (k == 0) {
+            for (scene::Mesh& mesh : m.meshes)
+                for (scene::Primitive& p : mesh.primitives) p.flags = (p.flags & ~u32(scene::kAlphaBlend)) | scene::kAlphaOnly;
+            shadow_mask_ = std::make_unique<render::GpuModel>(*ctx_, m);
+        }
     }
 }
 
@@ -1184,9 +1189,9 @@ bool CarVisual::ground_matrix(const CarState& s, Mat4& out) const {
 }
 
 void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const CarState& s, const CarLight* light,
-                                 const ShadowView* view) const {
+                                 const ShadowView* view, std::vector<render::DrawItem>* masks) const {
     if (!shadow_[0] && !shadow_[1] && !shadow_[2]) return;
-    const size_t first = items.size();
+    const size_t first = items.size(), first_mask = masks ? masks->size() : 0;
     Mat4 ground;
     if (!ground_matrix(s, ground)) return;
     const render::Vec3 side{ground.at(0, 0), ground.at(1, 0), ground.at(2, 0)}, back{ground.at(0, 2), ground.at(1, 2), ground.at(2, 2)};
@@ -1207,6 +1212,15 @@ void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const Car
         if (light && light->lamps) {
             // The lamps' shadows, one away from each.
             for (const CarLight::Cast& k : light->casts) cast(k.shear, shadow_look_.alpha * shadow_look_.light_factor > 0 ? k.alpha / (shadow_look_.alpha * shadow_look_.light_factor) : k.alpha);
+        } else if (masks && shadow_mask_) {
+            const size_t at = items.size();
+            cast(shadow_look_.shear, light ? light->shadow : 1.0f);
+            if (items.size() > at) {
+                render::DrawItem m = items.back();
+                items.pop_back();
+                m.model = shadow_mask_.get(), m.frame_alpha = true;
+                masks->push_back(m);
+            }
         } else cast(shadow_look_.shear, light ? light->shadow : 1.0f);
     }
     if (shadow_[1]) items.push_back({shadow_[1].get(), ground, 0});
@@ -1221,6 +1235,10 @@ void CarVisual::add_shadow_items(std::vector<render::DrawItem>& items, const Car
         for (size_t i = first; i < items.size(); ++i) {
             items[i].transform = pull * items[i].transform;
             items[i].in_order = true;
+        }
+        for (size_t i = first_mask; masks && i < masks->size(); ++i) {
+            (*masks)[i].transform = pull * (*masks)[i].transform;
+            (*masks)[i].in_order = true;
         }
     }
 }

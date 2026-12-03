@@ -163,8 +163,11 @@ public:
     };
     static constexpr float kShadowDepthBias = 0.008f;
     // `light`: the light it stands in (null: the course's, in full). `view`: a race's view (null: no depth bias).
+    // `masks`: the shape the course's light throws goes there instead, as an alpha-only pass that writes its strength
+    // into the frame's alpha (frame_alpha items), each point once however many of the shape's triangles cover it; the
+    // caller darkens the picture by that alpha once (race::ShadowMask). Lamps' throws stay in `items`.
     void add_shadow_items(std::vector<render::DrawItem>& items, const CarState& s, const CarLight* light = nullptr,
-                          const ShadowView* view = nullptr) const;
+                          const ShadowView* view = nullptr, std::vector<render::DrawItem>* masks = nullptr) const;
 
     // The model's frame in course space for a state: the body as drawn.
     render::Mat4 body_matrix(const CarState& s) const;
@@ -235,6 +238,7 @@ private:
     std::array<gt3r::scene::Model, 3> shadow_src_;
     std::array<std::unique_ptr<render::GpuModel>, 3> shadow_;
     std::unique_ptr<render::GpuModel> shadow_depth_;
+    std::unique_ptr<render::GpuModel> shadow_mask_; // the thrown shape writing only the frame alpha (add_shadow_items' masks)
     gt3r::race::CarLampSet lamps_;
     // The lamps' own colors and powers as the file has them, per list (head, tail, brake).
     std::vector<std::array<float, 3>> lamp_colors_[3];
