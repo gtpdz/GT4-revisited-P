@@ -51,12 +51,17 @@ private:
         int width = 0, height = 0;
         PictureKey key;
         bool valid = false;
+        float kx = 0, ky = 0; // its pixels a page unit
     };
     struct Face {
         std::weak_ptr<script::Heap> widget;
         bool seen = false;
+        int unseen = 0; // pictures in a row it was not drawn in
         Picture picture;
     };
+    // A face not drawn keeps its picture this many pictures (a page drawn once while a transition holds, then again as it
+    // comes in; one shown again soon after).
+    static constexpr int kUnseenPictures = 120;
     const gt3r::render::GpuModel* model(menu::Project* project, const std::string& page, const menu::ModelFaceSettings& s);
     SDL_GPUTexture* env_texture(menu::Project* project, const std::string& page, const std::string& path);
     // The radius of the sphere about the model's origin that holds all of it (its meshes' spheres).
