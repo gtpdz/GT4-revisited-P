@@ -63,6 +63,7 @@ private:
         std::weak_ptr<script::Heap> widget;
         bool seen = false;
         int unseen = 0; // pictures in a row it was not drawn in
+        u64 drawn = 0; // the shown picture (shown_) it was last drawn in
         Picture picture;
         SDL_Point shown{}; // drawn through its own view: the size on the screen it last drew at
     };
@@ -120,6 +121,7 @@ private:
     std::map<const menu::LiveWidget*, Face> faces_;
     std::map<u64, SDL_GPUTexture*> env_; // by image_key
     std::vector<gt3r::render::DrawItem> items_;
+    u64 shown_ = 0; // the pictures shown (begin_frame calls)
 };
 
 } // namespace gt4r

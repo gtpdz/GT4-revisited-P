@@ -1433,6 +1433,27 @@ int laps_without_request(const GameState& g, const std::string& sequence, bool p
     return sequence == "license" || sequence == "license_race" || sequence == "mission" ? 1 : 0;
 }
 
+std::string chosen_course(Runtime& rt) {
+    const std::shared_ptr<GameNatives> n = g_natives_of(rt).lock();
+    const LiveWidget* page = rt.current_page();
+    if (!n || !page || !rt.project()) return {};
+    // Arcade's course page moves current_crs with its cursor; the pages after it keep it, the course page's Cancel clears it.
+    if (rt.project()->name() == "arcade") return page->name == "CourseRoot" ? std::string() : rt.vm().lookup("ArcadeProject::CourseRoot::current_crs").as_string();
+    if (rt.project()->name() != "gtmode") return {};
+    if (page->name == "CourseEntryRoot") return rt.game().race.course; // (set as a course is opened)
+    if (page->name != "EventCourseRoot") return {};
+    // An event's race as its Entry and Preview buttons open: the course of its row.
+    const std::string race = rt.vm().lookup("GTmodeProject::EventCourseRoot::last_select_race").as_string();
+    if (race.empty()) return {};
+    Database& d = n->db();
+    for (const std::string& tried : db::race_labels(race, rt.region()))
+        if (d.code(kRaceTable, tried) != kNoCode) {
+            const ByteSpan row = d.row("RACE", tried);
+            return row.size() >= 8 ? d.label(u64(r32(row, 0)) | u64(r32(row, 4)) << 32) : std::string();
+        }
+    return {};
+}
+
 void complete_race_request(Runtime& rt, RaceRequest& r) {
     const std::shared_ptr<GameNatives> n = g_natives_of(rt).lock();
     if (!n) return;
@@ -1588,9 +1609,11 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
         if (const std::optional<db::ModPicture> p = g->database->db->mod_picture(path); p && !p->disc.empty()) return read(p->disc);
         return file;
     };
-    // The dealers' lists with the mods' cars as the file is read (mod_car_lists.cpp).
+    // The dealers' lists with the mods' cars, the wheel shop's with the mods' wheels, as the file is read (mod_car_lists.cpp,
+    // mod_wheel_lists.cpp).
     rt.vm().after_load = [g = n.get(), r](Vm& vm, const std::string& name, const std::shared_ptr<script::Module>& into) {
         if (name.size() >= 8 && name.compare(name.size() - 8, 8, "_carlist") == 0) add_mod_cars_to_lists(*g, into);
+        add_mod_wheels_to_lists(*g, into);
         add_mod_makers_to_menus(*g); // (once Gran Turismo mode's script made its NationData)
         shorten_tune_shop_wait(*r, vm);
     };
@@ -1598,6 +1621,8 @@ void install_game_natives(Runtime& rt, script::Module& menu) {
     if (const Database& d = n->db(); d.program.known() && d.program.release() == sim::Release::Japan) {
         // (the console's language: the menus')
         s->unit_language = language_number(rt.language()) >= 0 ? rt.language() : std::string("JP");
+        // A new game's language (Option +0x0C) is the program's language as well (0x42EEC0); a game loaded brings its own.
+        s->options["language"] = s->unit_language;
         if (language_number(s->option_text("language_for_unit")) < 0) s->options["language_for_unit"] = s->unit_language;
         s->units_by_language(s->option_text("language_for_unit"));
     }

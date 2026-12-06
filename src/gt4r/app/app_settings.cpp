@@ -2,6 +2,7 @@
 
 #include "gt4r/app/app.h"
 #include "gt4r/app/game_area.h"
+#include "gt4r/settings/pcsx2_pack.h"
 
 #include "audio/audio_engine.h"
 #include "audio/voice_mixer.h"
@@ -136,7 +137,7 @@ void App::set_video(const settings::Video& v) {
     save_config();
     if (v.fullscreen != was.fullscreen && !scripted_ && !gt3r::platform::is_mobile() && fullscreen() != v.fullscreen) SDL_SetWindowFullscreen(window_, v.fullscreen);
     if (v.vsync != was.vsync && !run_.windowless) SDL_SetRenderVSync(renderer_, v.vsync ? 1 : 0);
-    if (v.limit_60fps != was.limit_60fps) apply_frame_limit();
+    if (v.limit_60fps != was.limit_60fps || v.vsync != was.vsync) apply_frame_limit();
     if (gpu_ && v.msaa != was.msaa) {
         gt4_pipelines_.stop(); // (the sample count is part of every pipeline)
         gpu_->set_msaa(v.msaa);
@@ -154,12 +155,14 @@ double App::refresh_rate() const {
     return mode ? double(mode->refresh_rate) : 0;
 }
 
-// The frame limit is SDL's main loop rate: every second, third ... refresh, which vsync still shows on a refresh.
+// The frame limit is SDL's main loop rate: every second, third ... refresh, which vsync still shows on a refresh. The menus'
+// pages change 60 times a second (their steps), so while they are on top (Screen::paces_at_60) they have the limit too, and
+// without vsync 60 frames a second: more only shows each step for an uneven number of frames, which stutters.
 void App::apply_frame_limit() {
 #if GT3R_XR
     if (xr_) return; // (a headset paces the frames: a rate under its refresh would make it miss frames)
 #endif
-    const double rate = settings::limited_rate(refresh_rate(), video_.limit_60fps);
+    const double rate = menus_paced_ && !video_.vsync ? 60.0 : settings::limited_rate(refresh_rate(), video_.limit_60fps || menus_paced_);
     if (rate == frame_limit_) return;
     frame_limit_ = rate;
     if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
@@ -208,7 +211,7 @@ void App::layout_ui(bool game, bool view) {
         SDL_SetRenderLogicalPresentation(renderer_, w, Ui::kHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     if (ui_) ui_->set_layout(float(w), float(Ui::kHeight), {0, 0, float(w), float(Ui::kHeight)}, false);
     if (touch_ui_) touch_.controls().set_game_area(float(w), float(Ui::kHeight)); // (the on-screen controls lay out beside it)
-    game_area::set_width(float(w));
+    game_area::set_width(float(w), stretches_16_9());
 }
 
 // The window clear of a phone's display cutout and rounded corners (window units): where the on-screen controls go. SDL's own safe
@@ -411,11 +414,24 @@ std::string App::set_save_dir(const std::string& path, bool* has_its_own) {
 // --- mods ---
 
 // The enabled mods' pictures stand in for the game's textures from what loads next on.
-void App::use_texture_packs() { gt3r::texture_pack::set_pack(vfs_ && video_.texture_packs ? vfs_->textures() : nullptr); }
+void App::use_texture_packs() {
+    course_ahead_.forget(); // (built with the pictures before)
+    gt3r::texture_pack::set_pack(vfs_ && video_.texture_packs ? vfs_->textures() : nullptr);
+    // (Stretch images to 16:9's automatic: whether these mods have pictures squeezed for a 16:9 TV)
+    mods_squeezed_ = false;
+    if (vfs_ && video_.texture_packs)
+        for (const auto& m : vfs_->mods())
+            if (m.active() && settings::squeezed_for_16_9(m.pcsx2_pictures)) {
+                mods_squeezed_ = true;
+                LOG_INFO("Mod %s: pictures drawn for a 16:9 TV (Stretch images to 16:9, automatic: on)", m.id.c_str());
+                break;
+            }
+}
 
 void App::rescan_mods() {
     if (!vfs_) return;
     forget_disc_music(); // (mods may replace the pieces)
+    course_ahead_.forget();
     vfs_->scan_mods(mods_dir(), &config_);
     use_texture_packs();
     sound_.reset(); // (its banks are read again, as the database is)
@@ -426,6 +442,7 @@ void App::rescan_mods() {
 void App::set_mod_enabled(const std::string& id, bool on) {
     if (!vfs_) return;
     forget_disc_music();
+    course_ahead_.forget();
     config_.set(vfs_->mods_section(), id, on ? "on" : "off");
     save_config();
     vfs_->set_mod_enabled(id, on);

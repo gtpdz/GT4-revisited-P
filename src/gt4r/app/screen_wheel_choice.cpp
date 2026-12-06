@@ -19,10 +19,10 @@ class WheelChoiceScreen : public Screen {
 public:
     void update(App& app, double) override {
         if (!loaded_) list_ = settings::load_wheel_choice(app.save_dir()), loaded_ = true;
-        build(app);
+        if (built_ != changes_) build(app); // (first, and after the list changed here or in the car picker)
         if (app.menu().pressed(PadButton::Triangle)) return app.pop();
         rows_.update(app);
-        build(app); // (a press changed the list)
+        if (built_ != changes_) build(app);
     }
 
     void render(App& app, Ui& ui) override {
@@ -38,18 +38,20 @@ public:
 
 private:
     static constexpr const char* kTitle =
-        "Cars in this list kept using the showroom wheel texture, click on existing car will remove it from the list";
+        "The cars on this list keep their showroom wheels' own texture in races. Choose a car on the list to take it off.";
 
     void build(App& app) {
         App* a = &app;
         const auto change = [this, a](const std::function<void(std::vector<std::string>&)>& f) {
             list_ = settings::load_wheel_choice(a->save_dir()); // (as the file is now)
             f(list_);
+            ++changes_;
             std::shared_ptr<CarCatalog> cars = a->vfs() ? CarCatalog::of(*a) : nullptr;
             error_ = settings::save_wheel_choice(a->save_dir(), list_, [&cars](const std::string& l) { return cars ? cars->name(l) : std::string(); })
                          ? std::string()
                          : "Could not write " + std::string(settings::kWheelChoiceFile) + " in the save folder";
         };
+        built_ = changes_;
         rows_.rows.clear();
         PageRow& add = rows_.action("Add a car", list_.empty() ? "" : std::to_string(list_.size()) + " on the list",
                                     "choose a car from the car list", [a, change] {
@@ -75,6 +77,7 @@ private:
     PageRows rows_;
     std::vector<std::string> list_;
     bool loaded_ = false;
+    size_t changes_ = 1, built_ = 0; // (the list's changes, and the one the rows were built from)
     std::string error_;
 };
 

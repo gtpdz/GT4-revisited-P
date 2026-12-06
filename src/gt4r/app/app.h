@@ -15,6 +15,7 @@
 #include "gt4r/audio/your_music.h"
 #include "gt4r/disc/disc.h"
 #include "gt4r/formats/db/specdb.h"
+#include "gt4r/race/course_ahead.h"
 #include "gt4r/settings/run_mode.h"
 #include "gt4r/settings/video.h"
 #include "input/input_manager.h"
@@ -91,6 +92,8 @@ public:
     virtual bool back_is_start() const { return false; }
     // Dynamic resolution keeps its scale while this screen is on top (the menus).
     virtual bool holds_dynamic_resolution() const { return false; }
+    // The frames are held to about 60 a second while this screen is on top (the menus: App::apply_frame_limit).
+    virtual bool paces_at_60() const { return false; }
 };
 
 class App {
@@ -113,6 +116,10 @@ public:
 
     // The display's settings (settings/video.h), applied at once and kept in config.ini; the 3D renderer is taken at the start.
     const settings::Video& video() const { return video_; }
+    // Stretch images to 16:9 now: on, or automatic with an enabled mod's pictures squeezed for a 16:9 TV (settings::squeezed_for_16_9).
+    bool stretches_16_9() const {
+        return video_.stretch_16_9 == settings::Stretch::On || (video_.stretch_16_9 == settings::Stretch::Automatic && mods_squeezed_);
+    }
     void set_video(const settings::Video& v);
     bool renderer_needs_restart() const { return video_.gpu != video_started_; }
     bool fullscreen() const;
@@ -199,6 +206,17 @@ public:
         const int held = c.action_held(gt3r::TouchAction::NextSong) ? 1 : c.action_held(gt3r::TouchAction::PreviousSong) ? -1 : 0;
         return {touch_ui_ ? pressed : 0, touch_ui_ ? held : 0};
     }
+    // The on-screen controls' CAM held this frame (input::take_touch_camera): the race's Change view.
+    bool touch_camera() const { return touch_camera_; }
+    // A control of the on-screen controls held this frame, by its key ("drive.pause"); none without them.
+    bool touch_held(std::string_view key) {
+        if (!touch_ui_) return false;
+        for (const gt3r::TouchControls::Widget& w : touch_.controls().widgets())
+            if (w.active && key == w.key) return true;
+        return false;
+    }
+    // The on-screen controls themselves (the free photo mode's Photo layout: its gestures, its camera menu's rows).
+    gt3r::TouchControls& touch_controls() { return touch_.controls(); }
     bool scripted() const { return scripted_; } // opens nothing on the screen, reads no real input (settings/run_mode.h)
     bool recording() const { return recorder_ != nullptr; } // --record: a video of the run (video/video_recorder.h)
     const std::string& config_path() const { return config_path_; }
@@ -218,6 +236,8 @@ public:
 
     Disc* disc() { return disc_.get(); }
     gt3r::Vfs* vfs() { return vfs_.get(); }
+    // The next race's course, read and built while the menus are up.
+    race::CourseAhead& course_ahead() { return course_ahead_; }
     // The open disc's car database, read on first use; null when the disc has none (Prologue's is
     // read in Gran Turismo 4's layout: formats/db/specdb_prologue.h).
     db::SpecDb* db();
@@ -302,11 +322,13 @@ private:
 #endif
 
     settings::Video video_;
+    bool mods_squeezed_ = false; // (use_texture_packs)
     settings::Gpu video_started_ = settings::Gpu::Automatic;
     Sound sound_settings_;
     settings::RunMode run_;
     bool scripted_ = false; // run_'s
     double frame_limit_ = 0;
+    bool menus_paced_ = false; // (the screen on top paces at 60: Screen::paces_at_60)
     PerformanceHint performance_hint_;
     gt3r::render::DynamicScale dynamic_;
     bool dynamic_on_ = false;
@@ -324,6 +346,7 @@ private:
     bool touch_ui_ = false;
     gt3r::TouchOverlay touch_;
     bool touch_top_row_ = false;
+    bool touch_camera_ = false; // (touch_camera)
     void place_touch_top(bool row); // the menu layout's top buttons at the sides (the game's menus) or in a row (races)
     gt3r::UiRect back_button_{};          // the page's "< Back" as last drawn (set_back_button), empty when none
     std::optional<gt3r::platform::DisplayInsets> display_insets_;
@@ -339,6 +362,7 @@ private:
     std::unique_ptr<gt3r::AudioEngine> audio_;
     std::unique_ptr<Disc> disc_;
     std::unique_ptr<gt3r::Vfs> vfs_;
+    race::CourseAhead course_ahead_; // (reads vfs_, builds for gpu_: forgotten before either goes or changes)
     std::unique_ptr<db::SpecDb> db_;
     std::unique_ptr<audio::AppSound> sound_; // (after audio_ and vfs_: gone before them)
     audio::YourMusic music_;                 // (its measuring reads vfs_: stopped before a disc goes)
@@ -383,10 +407,14 @@ private:
     int record_frames_ = 0;             // --record-frames <n>: the recording ends after n frames (0: when the run ends)
 };
 
-// The folder of the config file and mods: GT4R_DATA_DIR, else the program's folder when it has a portable.ini
-// (a macOS app's: the folder holding gt4r.app; its own resources' folder still counts), else the system's per-user
-// folder. Ends with a separator.
+// The folder of the config file and mods: GT4R_DATA_DIR, else RECOMPLAUNCHER_DATA (the folder a launcher keeps for the
+// game), else the program's folder when it has a portable.ini (a macOS app's: the folder holding gt4r.app; its own
+// resources' folder still counts), else the system's per-user folder. Ends with a separator.
 std::string user_data_dir();
+
+// True when a launcher that installs and updates the game started it (RECOMPLAUNCHER=1): the game then neither checks for
+// updates nor offers one.
+bool started_by_launcher();
 
 std::unique_ptr<Screen> make_setup_screen();
 std::unique_ptr<Screen> make_hub_screen(bool developer = false); // developer: its Developer tools
@@ -402,9 +430,9 @@ class GameOptions;
 enum class ControlsSection { Top, Wheel, Rumble, Steering };
 std::unique_ptr<Screen> make_controls_screen(App& app, int player = 0, bool to_game = false, ControlsSection section = ControlsSection::Top,
                                              std::shared_ptr<GameOptions> options = nullptr);
-// The app's settings (screen_settings.cpp), from a page on (0 Display, 1 Audio, 2 Controls, 3 Views & replays, 4 Disc & saves,
-// 5 Mods: kModsPage).
-constexpr int kDiscPage = 4, kModsPage = 5;
+// The app's settings (screen_settings.cpp), from a page on (0 Display: kDisplayPage, 1 Audio, 2 Controls, 3 Views & replays,
+// 4 Disc & saves, 5 Mods: kModsPage).
+constexpr int kDisplayPage = 0, kDiscPage = 4, kModsPage = 5;
 std::unique_ptr<Screen> make_settings_screen(App& app, int page = 0, const std::string& install = {});
 // Settings > Controls > Touch screen > Layout: the on-screen controls placed, sized and hidden (screen_touch_editor.cpp).
 std::unique_ptr<Screen> make_touch_editor_screen();

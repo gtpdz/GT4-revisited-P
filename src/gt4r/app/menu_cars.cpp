@@ -5,6 +5,7 @@
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/menu_movies.h"
 #include "gt4r/app/menu_face3d.h"
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/formats/model/mdls.h"
 #include "gt4r/menu/runtime.h"
@@ -108,7 +109,7 @@ void MenuCars::release_pictures() {
 }
 
 void MenuCars::begin_frame(u64 frame, u64 motion_frame) {
-    frame_ = frame, motion_frame_ = motion_frame;
+    frame_ = frame, motion_frame_ = motion_frame, ++shown_;
     fading_now_ = false;
     for (auto& [w, f] : faces_) f.seen = false;
 }
@@ -656,6 +657,18 @@ void MenuCars::draw_backdrops(const std::vector<render::DrawItem>& backdrops, co
     }
 }
 
+// Under Stretch images to 16:9 (game_area::MenuStretch) the scene keeps its shape: its projection narrowed across about the
+// face's middle (`at`, page units) by the stretch, which then widens it back; it still fills the page, seeing more at the
+// sides.
+static void keep_shape(Mat4& proj, const menu::Rect& at) {
+    const float k = shape::g_stretch;
+    if (k == 1.0f) return;
+    const float middle = (at.x + at.w * 0.5f) / 640.0f * 2 - 1; // (the page's -1 to 1 across)
+    Mat4 narrow;
+    narrow.at(0, 0) = 1 / k, narrow.at(0, 3) = middle * (1 - 1 / k);
+    proj = narrow * proj;
+}
+
 void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity) {
     if (!view_) return;
     menu::CarFaceSettings s = menu::car_face_settings(face.data);
@@ -678,13 +691,21 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         if (const s64 part = menu::car_face_wheel(face); part != db::kNoPart && db::part_table(part) == u32(db::PartTable::Wheel) && app_.db())
             if (const db::Labels* l = app_.db()->labels("WHEEL"))
                 if (const std::string* name = l->label(db::part_row_id(part))) wheel = *name;
+    std::string key = s.car_code + "#" + std::to_string(s.car_color) + "#" + wing + "#" + wheel;
     Car* c = car(s.car_code, s.car_color, wing, wheel);
+    if (!c)
+        // Another paint, wing or wheel of the car the face shows: the face keeps showing the one it has until this one is ready.
+        if (const auto it = faces_.find(&face); it != faces_.end() && it->second.car.compare(0, s.car_code.size() + 1, s.car_code + "#") == 0)
+            if (const auto held = cars_.find(it->second.car); held != cars_.end() && held->second && held->second->visual)
+                c = held->second.get(), key = it->second.car;
     if (!c) {
         // (The stage stands there while a car loads.)
         Mat4 view, proj;
         Vec3 eye;
-        if (s.advanced && !stage_.empty() && stage_camera(s.view, view, proj, eye))
+        if (s.advanced && !stage_.empty() && stage_camera(s.view, view, proj, eye)) {
+            keep_shape(proj, at);
             draw_backdrops(backdrops(), view, proj, eye, menu_face3d::on_screen({0, 0, 640, 480}, at, dst), opacity);
+        }
         return;
     }
 
@@ -698,7 +719,6 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         live.extras["car_model"] = std::make_shared<script::Variable>(menu::object_value(model));
     }
     Face& f = faces_[&face];
-    const std::string key = s.car_code + "#" + std::to_string(s.car_color) + "#" + wing + "#" + wheel;
     if (model->m.placed_car != s.car_code) {
         // A car set on the face (by its code): placed where the layout says and faded in.
         model->m.set_car(s.trans, s.rotate);
@@ -749,6 +769,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         sv.far = std::max(sv.far, 100.0f);
         proj = menu_face3d::projection_of(sv, at, page_part);
     }
+    keep_shape(proj, at);
     const Mat4 placed = render::translate({m.cur[0], m.cur[1], z}) * render::rotate_z(m.cur_rz * kDeg) * render::rotate_x(m.cur_rx * kDeg) *
                         render::rotate_y(yaw * kDeg);
     // The model's origin is on the body's underside: the tires stand on y = 0 with the body
@@ -764,10 +785,20 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
     }
     const race::CarState state = rest_state(placed * render::translate({0, ride + lift, 0}), c->spec, hang);
 
+    // The 2D renderer reads a view's picture when the frame is submitted, and a supersampled one
+    // (render scale above 100%) is not kept once for each draw: the face's own view, drawn once
+    // in the shown picture, takes the render scale. Drawn again in the same picture (the page
+    // drawn twice), the shared view at 100% (DrawOptions::repeated). While a transition grows the page
+    // (set_page_scale), the shared view too, so the face's own view keeps the targets it has once the page is in.
+    render::View3D* v3 = view_.get();
     render::DrawOptions o;
+    if (f.drawn != shown_ && page_scale_ == 1) {
+        if (!f.view) f.view = std::make_unique<render::View3D>(*app_.gpu());
+        v3 = f.view.get(), f.drawn = shown_;
+    } else
+        o.repeated = true;
     for (float& k : o.clear) k = 0;
     o.composite_alpha = std::clamp(m.cur_alpha * opacity, 0.0f, 1.0f);
-    o.repeated = true;
     o.sort_blended = true;
     o.gt3_lighting = true;
     if (app_.db() && !app_.db()->prologue()) race::use_gt4_light_model(o); // (the cars' glints seen from the camera)
@@ -871,6 +902,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         render::DrawOptions mo = o;
         mo.mirrored = true;
         mo.composite_alpha = 1;
+        mo.repeated = true; // (one view for every face's mirror)
         const Mat4 flip = render::scale({1, -1, 1});
         const Vec3 under{eye.x, -eye.y, eye.z};
         // Its own view: a view's picture is read when the frame is submitted, so one view
@@ -1008,7 +1040,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         o.fixed_width = std::max(1, int(std::lround(page_rect.w / page_scale_ * sx * alloc)));
         o.fixed_height = std::max(1, int(std::lround(page_rect.h / page_scale_ * sy * alloc)));
     }
-    view_->draw(app_.renderer(), page_rect, view, proj, eye, items_, o);
+    v3->draw(app_.renderer(), page_rect, view, proj, eye, items_, o);
     if (lay_behind) {
         constexpr float kBehindX = 2.5f, kBehindY = 5.0f * 480 / 448; // (page units)
         const SDL_FRect back{kBehindX * page_rect.w / 640, kBehindY * page_rect.h / 480, float(behind_->w), float(behind_->h)};

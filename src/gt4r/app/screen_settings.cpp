@@ -87,7 +87,7 @@ private:
 class SettingsScreen : public Screen {
 public:
     enum Page { kDisplay, kAudio, kControls, kViews, kDisc, kMods, kPages };
-    static_assert(int(kMods) == kModsPage && int(kDisc) == kDiscPage);
+    static_assert(int(kDisplay) == kDisplayPage && int(kMods) == kModsPage && int(kDisc) == kDiscPage);
 
     SettingsScreen(App& app, int page, std::string install) : scripted_(app.scripted()), page_(std::clamp(page, 0, int(kPages) - 1)), install_(std::move(install)) {}
 
@@ -223,6 +223,20 @@ private:
             static constexpr Aspect kShapes[] = {Aspect::Fill, Aspect::Wide, Aspect::Classic};
             const size_t at = v.aspect == Aspect::Wide ? 1 : v.aspect == Aspect::Classic ? 2 : 0;
             rows_.choice("Aspect ratio", {"Fill the screen", "16:9", "4:3"}, at, [set](size_t i) { set([&](auto& n) { n.aspect = kShapes[std::min<size_t>(i, 2)]; }); });
+            // (Side by side needs a picture of 16:9 or wider: at 4:3 the halves are one above the other.)
+            PageRow& r = rows_.choice("Two-player split", {"Top and bottom", "Side by side"}, v.split_side_by_side,
+                                      [set](size_t i) { set([&](auto& n) { n.split_side_by_side = i == 1; }); });
+            if (v.split_side_by_side && v.aspect == Aspect::Classic) r.tag = "top and bottom at 4:3";
+        }
+        // (for mods drawn for a TV that stretches the console's 4:3 picture to 16:9; nothing to stretch on a 4:3 picture)
+        {
+            using settings::Stretch;
+            static constexpr Stretch kWays[] = {Stretch::Automatic, Stretch::On, Stretch::Off};
+            const size_t at = v.stretch_16_9 == Stretch::On ? 1 : v.stretch_16_9 == Stretch::Off ? 2 : 0;
+            // (Automatic: on while an enabled mod has pictures drawn narrow for a TV that stretches the console's picture)
+            const std::string automatic = app.stretches_16_9() && v.stretch_16_9 == Stretch::Automatic ? "Automatic, on for your mods" : "Automatic";
+            rows_.choice("Stretch images to 16:9", {automatic, "On", "Off"}, at, [set](size_t i) { set([&](auto& n) { n.stretch_16_9 = kWays[std::min<size_t>(i, 2)]; }); })
+                .enabled = v.aspect != gt3r::platform::Aspect::Classic;
         }
         rows_.choice("VSync", {"Lowest input delay", "No tearing"}, v.vsync, [set](size_t i) { set([&](auto& n) { n.vsync = i == 1; }); });
         {
@@ -271,7 +285,7 @@ private:
         std::string lowered = "Lowered when the GPU is too slow";
         if (const auto* d = app.dynamic_scale()) lowered += " (now " + settings::percent(d->scale()) + ")";
         rows_.choice("Dynamic resolution", {"Never lowered", lowered}, v.dynamic_resolution, [set](size_t i) { set([&](auto& n) { n.dynamic_resolution = i == 1; }); }).enabled = app.gpu() != nullptr;
-        rows_.choice("Cars and prizes in menus", {"640x448, as the console's", "The screen's resolution"}, v.sharp_menu_models, [set](size_t i) { set([&](auto& n) { n.sharp_menu_models = i == 1; }); }).enabled = app.gpu() != nullptr;
+        rows_.choice("Cars and prizes in menus", {"640x448, as the console's", "The 3D resolution"}, v.sharp_menu_models, [set](size_t i) { set([&](auto& n) { n.sharp_menu_models = i == 1; }); }).enabled = app.gpu() != nullptr;
 
         rows_.choice("Showroom wheels in races", {"Off", "On"}, v.showroom_wheels, [set](size_t i) { set([&](auto& n) { n.showroom_wheels = i == 1; }); });
         rows_.choice("Loading pages", {"Quick", "Original"}, !v.quick_loading, [set](size_t i) { set([&](auto& n) { n.quick_loading = i == 0; }); });
@@ -598,7 +612,9 @@ private:
         App* a = &app;
         Updates& up = updates();
         rows_.heading("Updates");
-        rows_.choice("Check for updates", {"Only when asked", "At startup"}, Updates::enabled(app), [a](size_t i) { Updates::set_enabled(*a, i == 1); });
+        const bool launcher = started_by_launcher(); // (it installs every release: only online play's minimum here, no download)
+        rows_.choice(launcher ? "Online version check" : "Check for updates", {"Only when asked", "At startup"}, Updates::enabled(app),
+                     [a](size_t i) { Updates::set_enabled(*a, i == 1); });
         rows_.action("Check now", up.status_text(), "ask " + Updates::server(app), [a] { updates().check_now(*a); });
         rows_.info("This version", net::this_version().to_string());
         rows_.info("Latest release", (up.latest().known() ? up.latest().number() : std::string("unknown")) + (up.checked().empty() ? "" : "  (as of " + up.checked() + ")"));
@@ -606,7 +622,8 @@ private:
         rows_.info("Online play needs", up.min_online().known() ? "version " + up.min_online().number() + " or later" : "any version");
         const gt3r::net::UpdateLinks links = up.links();
         const bool due = up.prompt() != gt3r::net::UpdatePrompt::None;
-        rows_.action("Download update", due ? "version " + up.latest().number() : up.known() ? std::string("up to date") : std::string("no release known"), "open the update", [] { updates().open_dialog(); }).enabled = due;
+        if (!launcher)
+            rows_.action("Download update", due ? "version " + up.latest().number() : up.known() ? std::string("up to date") : std::string("no release known"), "open the update", [] { updates().open_dialog(); }).enabled = due;
         rows_.action("Release notes", links.notes.empty() ? std::string("not known yet") : links.notes, "open the page", [] { updates().open_notes(); }).enabled = !links.notes.empty();
         if (Presence::supported() && !Presence::app_id(app).empty()) {
             rows_.heading("Discord");
@@ -802,6 +819,7 @@ private:
         if (!m) return;
         question_.ask("Remove " + m->name + "?", {"Its folder and everything in it is deleted:", Ui::elide(m->root, 340)}, "Remove", "Keep", [this, a, id] {
             std::string error;
+            a->course_ahead().forget(); // (it may be reading the mod's files)
             if (gt3r::remove_mod_folder(a->mods_dir(), id, &error)) say("Removed.");
             else say(error, true);
             mod_.clear();

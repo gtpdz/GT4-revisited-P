@@ -479,8 +479,11 @@ TEST(disc_menu_arcade_to_race) {
     f.press({menu::Key::Right});
     const int course_index = f.rt->focused()->parent_widget()->index();
     f.press({menu::Key::Accept});
+    CHECK(f.page() != "CourseRoot" || menu::chosen_course(*f.rt).empty());
     if (f.page() == "CourseRoot") f.press({menu::Key::Accept}); // the direction (forward) when the course has both
     CHECK(f.page() == "MakerRoot");
+    const std::string ahead = menu::chosen_course(*f.rt); // (what the race's load starts on)
+    CHECK(!ahead.empty());
     {
         // Each maker's logo at half its picture's size, its own shape: the item takes its picture's
         // size (a composite's adjustSize) before the script halves it.
@@ -528,7 +531,7 @@ TEST(disc_menu_arcade_to_race) {
     CHECK(race.has_value());
     if (race) {
         CHECK(race->sequence == "single_race" && race->car == car_code && race->paint == (paints > 1 ? 1 : 0));
-        CHECK(!race->course.empty() && f.rt->game().available_courses.count(race->course) && race->max_entry >= 2);
+        CHECK(race->course == ahead && f.rt->game().available_courses.count(race->course) && race->max_entry >= 2);
         CHECK(race->difficulty == "NORMAL" && race->manual == 0 && race->assist_tcs == 1);
         // The entry table the scripts read and wrote: entry 0 is the player's car, never "nil".
         CHECK(std::find(race->entries.begin(), race->entries.end(), "nil") == race->entries.end());
@@ -898,6 +901,10 @@ TEST(disc_menu_gt_mode_places) {
         l.map_focus("License");
         l.press({menu::Key::Accept});
         CHECK(l.page() == "LicenseRoot" && l.focus() == "l0b");
+        // The page comes in through GT mode's cross transition; the focus's events (the cone's hop starts on its
+        // onFocusEnter) wait until it is in.
+        for (int i = 0; i < 120 && menu::transition_phase(l.rt->vm().attribute(l.rt->context(), "transition")) >= 0; ++i) l.rt->update();
+        CHECK(menu::transition_phase(l.rt->vm().attribute(l.rt->context(), "transition")) < 0);
         // The focused license's cone hops (its chase actor, 8 degrees a picture: up 16 x |sin| from its place),
         // the others stand.
         {
@@ -915,7 +922,7 @@ TEST(disc_menu_gt_mode_places) {
                 lowest = std::min(lowest, cone("l0b")), highest = std::max(highest, cone("l0b"));
                 CHECK(cone("l0a") == at_rest);
             }
-            CHECK(highest == -28 && lowest < -28 - 15 && lowest >= -28 - 16);
+            CHECK(highest <= -28 && highest > -28 - 2 && lowest < -28 - 15 && lowest >= -28 - 16); // (back near its place each half turn)
         }
         l.press({menu::Key::Accept, menu::Key::Accept});
         race = l.rt->race_request();
@@ -1118,7 +1125,7 @@ TEST(disc_menu_course_directions) {
     int courses = 0;
     while (course != last && courses < 40) {
         f.press({menu::Key::Down, menu::Key::Up, menu::Key::Up, menu::Key::Accept});
-        CHECK(f.focus() == "FreeRun");
+        CHECK(f.focus() == "FreeRun" && !menu::chosen_course(*f.rt).empty());
         f.press({menu::Key::Cancel});
         CHECK(f.focus() == course);
         ++courses, last = course;
