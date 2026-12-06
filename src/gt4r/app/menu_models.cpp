@@ -4,6 +4,7 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/menu_face3d.h"
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/formats/model/mdls.h"
 #include "gt4r/menu/runtime.h"
 #include "render/gpu_context.h"
@@ -216,6 +217,13 @@ bool MenuModels::draw_kept(Face& f, const SDL_FRect& shown, const SDL_FRect& src
 
 void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity) {
     if (!view_) return;
+    // Under Stretch images to 16:9 (game_area::MenuStretch) the model keeps its shape: its picture narrowed across about the
+    // face's middle, the stretch then widening it back (`wide`: the stretch). Its pixels across are the screen's, as unstretched.
+    const float wide = shape::g_stretch, middle = dst.x + dst.w * 0.5f;
+    auto narrow = [wide, middle](SDL_FRect r) {
+        if (wide != 1.0f) r.x = middle + (r.x - middle) / wide, r.w /= wide;
+        return r;
+    };
     const menu::ModelFaceSettings s = menu::model_face_settings(face.data);
     if (s.model_set_path.empty()) return;
     const render::GpuModel* m = model(project, page, s);
@@ -322,7 +330,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             if (vx1 <= vx0 || vy1 <= vy0) return; // (off the page)
             const menu::Rect on_page{vx0, vy0, vx1 - vx0, vy1 - vy0};
             const SDL_FRect src{(vx0 - ax) * kx, (vy0 - ay) * ky, on_page.w * kx, on_page.h * ky};
-            if (draw_kept(f, menu_face3d::on_screen(on_page, at, dst), src, width, height, view, proj, eye, o, opacity)) {
+            if (draw_kept(f, narrow(menu_face3d::on_screen(on_page, at, dst)), src, width, height, view, proj, eye, o, opacity)) {
                 f.picture.kx = kx, f.picture.ky = ky;
                 return;
             }
@@ -331,7 +339,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
 
     release(f.picture);
     const render::Mat4 proj = menu_face3d::projection_of(v, at, part);
-    const SDL_FRect shown = menu_face3d::on_screen(part, at, dst);
+    const SDL_FRect shown = narrow(menu_face3d::on_screen(part, at, dst));
     // A supersampled picture (render scale above 100%) is not kept once for each draw: the face's
     // view, drawn once in the shown picture, takes the render scale; drawn again in it (the page
     // drawn twice), the shared view at 100% (DrawOptions::repeated). While a transition grows the
@@ -351,7 +359,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
     render::View3D* v3 = own.get();
     if (f.drawn == shown_ || page_scale_ != 1) v3 = view_.get(), o.repeated = true;
     f.drawn = shown_;
-    if (const SDL_Point px = app_.menu_model_size(shown); px.x > 0) o.fixed_width = px.x, o.fixed_height = px.y;
+    if (const SDL_Point px = app_.menu_model_size({shown.x, shown.y, shown.w * wide, shown.h}); px.x > 0) o.fixed_width = px.x, o.fixed_height = px.y;
     else if (page_scale_ != 1) { // (the shared view: o.repeated)
         // A growing page (set_page_scale): the picture made at the size View3D::draw makes it for the face once the page
         // is in (the screen's pixels at the scale its targets are made for), and stretched over the grown face.
@@ -363,7 +371,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             sx = lr.w / float(lw), sy = lr.h / float(lh);
         const render::GpuContext& gpu = *app_.gpu();
         const float alloc = std::clamp(std::max(gpu.render_scale(), gpu.render_ceiling()), 0.5f, 1.0f); // (o.repeated: at most 1)
-        o.fixed_width = std::max(1, int(std::lround(shown.w / page_scale_ * sx * alloc)));
+        o.fixed_width = std::max(1, int(std::lround(shown.w * wide / page_scale_ * sx * alloc)));
         o.fixed_height = std::max(1, int(std::lround(shown.h / page_scale_ * sy * alloc)));
     }
     v3->draw(app_.renderer(), shown, view, proj, eye, items_, o);
