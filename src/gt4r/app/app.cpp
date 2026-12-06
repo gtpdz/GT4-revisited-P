@@ -758,7 +758,11 @@ SDL_AppResult App::iterate() {
     else if (!screens_.empty()) screens_.back()->update(*this, dt);
     apply_screen_changes();
     if (screens_.empty()) quit_ = true;
-    if (const bool paced = !scripted_ && !screens_.empty() && screens_.back()->paces_at_60(); paced != menus_paced_) // (a scripted run keeps its own pace) menus_paced_ = paced, apply_frame_limit();
+    // The menus' frame limit while they are on top (a scripted run keeps its own pace).
+    if (const bool paced = !scripted_ && !screens_.empty() && screens_.back()->paces_at_60(); paced != menus_paced_) {
+        menus_paced_ = paced;
+        apply_frame_limit();
+    }
 
     // Phones: the display's cutout and corners (asked again until the window has them, and when the safe area changes).
     if (gt3r::platform::is_mobile() && !display_insets_ && --insets_retry_ <= 0) {
