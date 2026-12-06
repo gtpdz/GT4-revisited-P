@@ -137,7 +137,7 @@ void App::set_video(const settings::Video& v) {
     save_config();
     if (v.fullscreen != was.fullscreen && !scripted_ && !gt3r::platform::is_mobile() && fullscreen() != v.fullscreen) SDL_SetWindowFullscreen(window_, v.fullscreen);
     if (v.vsync != was.vsync && !run_.windowless) SDL_SetRenderVSync(renderer_, v.vsync ? 1 : 0);
-    if (v.limit_60fps != was.limit_60fps) apply_frame_limit();
+    if (v.limit_60fps != was.limit_60fps || v.vsync != was.vsync) apply_frame_limit();
     if (gpu_ && v.msaa != was.msaa) {
         gt4_pipelines_.stop(); // (the sample count is part of every pipeline)
         gpu_->set_msaa(v.msaa);
@@ -155,12 +155,14 @@ double App::refresh_rate() const {
     return mode ? double(mode->refresh_rate) : 0;
 }
 
-// The frame limit is SDL's main loop rate: every second, third ... refresh, which vsync still shows on a refresh.
+// The frame limit is SDL's main loop rate: every second, third ... refresh, which vsync still shows on a refresh. The menus'
+// pages change 60 times a second (their steps), so while they are on top (Screen::paces_at_60) they have the limit too, and
+// without vsync 60 frames a second: more only shows each step for an uneven number of frames, which stutters.
 void App::apply_frame_limit() {
 #if GT3R_XR
     if (xr_) return; // (a headset paces the frames: a rate under its refresh would make it miss frames)
 #endif
-    const double rate = settings::limited_rate(refresh_rate(), video_.limit_60fps);
+    const double rate = menus_paced_ && !video_.vsync ? 60.0 : settings::limited_rate(refresh_rate(), video_.limit_60fps || menus_paced_);
     if (rate == frame_limit_) return;
     frame_limit_ = rate;
     if (rate > 0) SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
