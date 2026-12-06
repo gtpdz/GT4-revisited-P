@@ -135,6 +135,7 @@ public:
 
     bool follows_aspect() const override { return runtime_ || player_; }
     bool holds_dynamic_resolution() const override { return true; }
+    bool paces_at_60() const override { return runtime_ != nullptr; } // (the running menus: their steps are 60 a second)
     void on_event(App&, const SDL_Event& e) override {
         if (!typing_on_) return;
         if (e.type == SDL_EVENT_TEXT_INPUT && e.text.text) typing_.type(e.text.text);

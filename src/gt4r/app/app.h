@@ -92,6 +92,8 @@ public:
     virtual bool back_is_start() const { return false; }
     // Dynamic resolution keeps its scale while this screen is on top (the menus).
     virtual bool holds_dynamic_resolution() const { return false; }
+    // The frames are held to about 60 a second while this screen is on top (the menus: App::apply_frame_limit).
+    virtual bool paces_at_60() const { return false; }
 };
 
 class App {
@@ -326,6 +328,7 @@ private:
     settings::RunMode run_;
     bool scripted_ = false; // run_'s
     double frame_limit_ = 0;
+    bool menus_paced_ = false; // (the screen on top paces at 60: Screen::paces_at_60)
     PerformanceHint performance_hint_;
     gt3r::render::DynamicScale dynamic_;
     bool dynamic_on_ = false;
