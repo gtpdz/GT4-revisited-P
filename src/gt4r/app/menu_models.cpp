@@ -215,13 +215,15 @@ bool MenuModels::draw_kept(Face& f, const SDL_FRect& shown, const SDL_FRect& src
     return true;
 }
 
-void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& page_dst, float opacity) {
+void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity) {
     if (!view_) return;
-    // Under Stretch images to 16:9 (game_area::MenuStretch) the model keeps its shape: its face narrowed about its middle,
-    // the stretch then widening it back. `wide` is the stretch: the screen's pixels across a unit of `dst`.
-    const float wide = shape::g_stretch;
-    SDL_FRect dst = page_dst;
-    if (wide != 1.0f) dst.x += dst.w * (1 - 1 / wide) * 0.5f, dst.w /= wide;
+    // Under Stretch images to 16:9 (game_area::MenuStretch) the model keeps its shape: its picture narrowed across about the
+    // face's middle, the stretch then widening it back (`wide`: the stretch). Its pixels across are the screen's, as unstretched.
+    const float wide = shape::g_stretch, middle = dst.x + dst.w * 0.5f;
+    auto narrow = [wide, middle](SDL_FRect r) {
+        if (wide != 1.0f) r.x = middle + (r.x - middle) / wide, r.w /= wide;
+        return r;
+    };
     const menu::ModelFaceSettings s = menu::model_face_settings(face.data);
     if (s.model_set_path.empty()) return;
     const render::GpuModel* m = model(project, page, s);
@@ -283,7 +285,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             // Pixels a page unit: the console's (640 x 448 for the page) or, with sharp menu
             // models, the screen's (at the 3D's render scale, as a view sizes a repeated picture).
             float kx = 0, ky = 0;
-            if (const SDL_Point px = app_.menu_model_size({0, 0, dst.w * wide * 1000, dst.h * 1000}); px.x > 0) {
+            if (const SDL_Point px = app_.menu_model_size({0, 0, dst.w * 1000, dst.h * 1000}); px.x > 0) {
                 kx = float(px.x) / (at.w * 1000), ky = float(px.y) / (at.h * 1000);
             } else {
                 float sx = 1, sy = 1;
@@ -294,7 +296,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
                     SDL_GetRenderLogicalPresentationRect(app_.renderer(), &lr))
                     sx = lr.w / float(lw), sy = lr.h / float(lh);
                 const float scale = std::min(app_.gpu()->render_scale(), 1.0f);
-                kx = dst.w * wide / at.w * sx * scale, ky = dst.h / at.h * sy * scale;
+                kx = dst.w / at.w * sx * scale, ky = dst.h / at.h * sy * scale;
             }
             // A new face (its page opened again): a spare picture of the same model seen the same way, at pixels as near.
             if (!f.picture.gpu && !spare_.empty()) {
@@ -328,7 +330,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             if (vx1 <= vx0 || vy1 <= vy0) return; // (off the page)
             const menu::Rect on_page{vx0, vy0, vx1 - vx0, vy1 - vy0};
             const SDL_FRect src{(vx0 - ax) * kx, (vy0 - ay) * ky, on_page.w * kx, on_page.h * ky};
-            if (draw_kept(f, menu_face3d::on_screen(on_page, at, dst), src, width, height, view, proj, eye, o, opacity)) {
+            if (draw_kept(f, narrow(menu_face3d::on_screen(on_page, at, dst)), src, width, height, view, proj, eye, o, opacity)) {
                 f.picture.kx = kx, f.picture.ky = ky;
                 return;
             }
@@ -337,7 +339,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
 
     release(f.picture);
     const render::Mat4 proj = menu_face3d::projection_of(v, at, part);
-    const SDL_FRect shown = menu_face3d::on_screen(part, at, dst);
+    const SDL_FRect shown = narrow(menu_face3d::on_screen(part, at, dst));
     // A supersampled picture (render scale above 100%) is not kept once for each draw: the face's
     // view, drawn once in the shown picture, takes the render scale; drawn again in it (the page
     // drawn twice), the shared view at 100% (DrawOptions::repeated). While a transition grows the

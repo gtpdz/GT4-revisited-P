@@ -5,6 +5,7 @@
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/menu_movies.h"
 #include "gt4r/app/menu_face3d.h"
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/formats/model/car_model.h"
 #include "gt4r/formats/model/mdls.h"
 #include "gt4r/menu/runtime.h"
@@ -656,6 +657,18 @@ void MenuCars::draw_backdrops(const std::vector<render::DrawItem>& backdrops, co
     }
 }
 
+// Under Stretch images to 16:9 (game_area::MenuStretch) the scene keeps its shape: its projection narrowed across about the
+// face's middle (`at`, page units) by the stretch, which then widens it back; it still fills the page, seeing more at the
+// sides.
+static void keep_shape(Mat4& proj, const menu::Rect& at) {
+    const float k = shape::g_stretch;
+    if (k == 1.0f) return;
+    const float middle = (at.x + at.w * 0.5f) / 640.0f * 2 - 1; // (the page's -1 to 1 across)
+    Mat4 narrow;
+    narrow.at(0, 0) = 1 / k, narrow.at(0, 3) = middle * (1 - 1 / k);
+    proj = narrow * proj;
+}
+
 void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity) {
     if (!view_) return;
     menu::CarFaceSettings s = menu::car_face_settings(face.data);
@@ -689,8 +702,10 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         // (The stage stands there while a car loads.)
         Mat4 view, proj;
         Vec3 eye;
-        if (s.advanced && !stage_.empty() && stage_camera(s.view, view, proj, eye))
+        if (s.advanced && !stage_.empty() && stage_camera(s.view, view, proj, eye)) {
+            keep_shape(proj, at);
             draw_backdrops(backdrops(), view, proj, eye, menu_face3d::on_screen({0, 0, 640, 480}, at, dst), opacity);
+        }
         return;
     }
 
@@ -754,6 +769,7 @@ void MenuCars::draw(const menu::LiveWidget& face, menu::Project* project, const 
         sv.far = std::max(sv.far, 100.0f);
         proj = menu_face3d::projection_of(sv, at, page_part);
     }
+    keep_shape(proj, at);
     const Mat4 placed = render::translate({m.cur[0], m.cur[1], z}) * render::rotate_z(m.cur_rz * kDeg) * render::rotate_x(m.cur_rx * kDeg) *
                         render::rotate_y(yaw * kDeg);
     // The model's origin is on the body's underside: the tires stand on y = 0 with the body
