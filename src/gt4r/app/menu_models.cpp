@@ -4,6 +4,7 @@
 #include "gt4r/app/app.h"
 #include "gt4r/app/menu_image_key.h"
 #include "gt4r/app/menu_face3d.h"
+#include "gt4r/app/picture_shape.h"
 #include "gt4r/formats/model/mdls.h"
 #include "gt4r/menu/runtime.h"
 #include "render/gpu_context.h"
@@ -214,8 +215,13 @@ bool MenuModels::draw_kept(Face& f, const SDL_FRect& shown, const SDL_FRect& src
     return true;
 }
 
-void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& dst, float opacity) {
+void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, const std::string& page, const menu::Rect& at, const SDL_FRect& page_dst, float opacity) {
     if (!view_) return;
+    // Under Stretch images to 16:9 (game_area::MenuStretch) the model keeps its shape: its face narrowed about its middle,
+    // the stretch then widening it back. `wide` is the stretch: the screen's pixels across a unit of `dst`.
+    const float wide = shape::g_stretch;
+    SDL_FRect dst = page_dst;
+    if (wide != 1.0f) dst.x += dst.w * (1 - 1 / wide) * 0.5f, dst.w /= wide;
     const menu::ModelFaceSettings s = menu::model_face_settings(face.data);
     if (s.model_set_path.empty()) return;
     const render::GpuModel* m = model(project, page, s);
@@ -277,7 +283,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             // Pixels a page unit: the console's (640 x 448 for the page) or, with sharp menu
             // models, the screen's (at the 3D's render scale, as a view sizes a repeated picture).
             float kx = 0, ky = 0;
-            if (const SDL_Point px = app_.menu_model_size({0, 0, dst.w * 1000, dst.h * 1000}); px.x > 0) {
+            if (const SDL_Point px = app_.menu_model_size({0, 0, dst.w * wide * 1000, dst.h * 1000}); px.x > 0) {
                 kx = float(px.x) / (at.w * 1000), ky = float(px.y) / (at.h * 1000);
             } else {
                 float sx = 1, sy = 1;
@@ -288,7 +294,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
                     SDL_GetRenderLogicalPresentationRect(app_.renderer(), &lr))
                     sx = lr.w / float(lw), sy = lr.h / float(lh);
                 const float scale = std::min(app_.gpu()->render_scale(), 1.0f);
-                kx = dst.w / at.w * sx * scale, ky = dst.h / at.h * sy * scale;
+                kx = dst.w * wide / at.w * sx * scale, ky = dst.h / at.h * sy * scale;
             }
             // A new face (its page opened again): a spare picture of the same model seen the same way, at pixels as near.
             if (!f.picture.gpu && !spare_.empty()) {
@@ -351,7 +357,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
     render::View3D* v3 = own.get();
     if (f.drawn == shown_ || page_scale_ != 1) v3 = view_.get(), o.repeated = true;
     f.drawn = shown_;
-    if (const SDL_Point px = app_.menu_model_size(shown); px.x > 0) o.fixed_width = px.x, o.fixed_height = px.y;
+    if (const SDL_Point px = app_.menu_model_size({shown.x, shown.y, shown.w * wide, shown.h}); px.x > 0) o.fixed_width = px.x, o.fixed_height = px.y;
     else if (page_scale_ != 1) { // (the shared view: o.repeated)
         // A growing page (set_page_scale): the picture made at the size View3D::draw makes it for the face once the page
         // is in (the screen's pixels at the scale its targets are made for), and stretched over the grown face.
@@ -363,7 +369,7 @@ void MenuModels::draw(const menu::LiveWidget& face, menu::Project* project, cons
             sx = lr.w / float(lw), sy = lr.h / float(lh);
         const render::GpuContext& gpu = *app_.gpu();
         const float alloc = std::clamp(std::max(gpu.render_scale(), gpu.render_ceiling()), 0.5f, 1.0f); // (o.repeated: at most 1)
-        o.fixed_width = std::max(1, int(std::lround(shown.w / page_scale_ * sx * alloc)));
+        o.fixed_width = std::max(1, int(std::lround(shown.w * wide / page_scale_ * sx * alloc)));
         o.fixed_height = std::max(1, int(std::lround(shown.h / page_scale_ * sy * alloc)));
     }
     v3->draw(app_.renderer(), shown, view, proj, eye, items_, o);
