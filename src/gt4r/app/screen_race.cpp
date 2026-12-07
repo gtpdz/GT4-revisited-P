@@ -1762,6 +1762,9 @@ public:
         driving_line_ = {test && demonstration, test};
         world_->set_driving_line(driving_line_.shown);
     }
+    // What the on-screen GHOST and LINE would show or hide (Screen::touch_switches): a lap kept or loaded, the test's line.
+    bool ghost_to_switch() const { return ghost_on_ && ghost_best_; }
+    bool line_to_switch() const { return driving_line_.button && world_->has_driving_line(); }
     void toggle_driving_line() {
         if (driving_line_.button) world_->set_driving_line(driving_line_.shown = !driving_line_.shown);
     }
@@ -4105,6 +4108,10 @@ public:
         return !race_ ? gt3r::TouchLayout::None : playing() ? gt3r::TouchLayout::Driving : gt3r::TouchLayout::Menu;
     }
     bool touch_nitrous() const override { return playing() && race_->world().nitrous_share(0).has_value(); } // (its meter shown)
+    input::TouchSwitches::Shown touch_switches() const override {
+        if (!playing()) return {};
+        return {race_->ghost_to_switch(), race_->line_to_switch()}; // (kGhost, kLine)
+    }
     // The pit stop menu's items, tapped over the driving controls (its look-round's open screen, the steering zone).
     bool takes_touch(float x, float y) const override { return pit_open_ && pit_ && !race_->replaying() && RaceHud::movie_button_at(*pit_, x, y); }
     bool touch_top_row() const override { return race_ != nullptr; } // (its display's top corners under the menu layout's buttons)
@@ -4401,6 +4408,8 @@ public:
         const bool mine = !race_->watched() && !race_->replaying();
         player_input_ = input::read_player(app.input(), 0, wheel_, !mine ? input::Mode::Watch : directions_taken ? input::Mode::DriveNoDirections : input::Mode::Drive);
         if (mine && app.touch_camera()) player_input_.views |= input::RaceInput::kPlayView; // (the on-screen CAM, on every layout)
+        if (mine && app.touch_switch(input::TouchSwitches::kGhost)) player_input_.special |= input::RaceInput::kGhost;
+        if (mine && app.touch_switch(input::TouchSwitches::kLine)) player_input_.special |= input::RaceInput::kBestLine;
         const std::pair<u32, u32> down{player_input_.views & ~last_views_, player_input_.menu & ~last_menu_};
         // Up (BUTTON_GHOST): the best lap's ghost shown or hidden.
         if (mine && (player_input_.special & ~last_special_ & input::RaceInput::kGhost)) race_->toggle_ghost();

@@ -3,6 +3,7 @@
 #include "gt4r/app/launcher.h"
 #include "gt4r/app/online.h"
 #include "gt4r/app/presence.h"
+#include "gt4r/app/touch_symbols.h"
 #include "gt4r/app/updates.h"
 
 #include "gt4r/input/player_controls.h"
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <ctime>
 #include <functional>
 
@@ -692,6 +694,7 @@ SDL_AppResult App::iterate() {
         if (const bool row = top && !modal && top->touch_top_row(); row != touch_top_row_) place_touch_top(row);
         touch_.controls().set_extra_button(!modal && top && top->touch_nitrous() ? int(input::kNitrousControl) : -1, "NOS");
         touch_.update(dt, modal || !top ? gt3r::TouchLayout::None : top->touch_layout(), !modal && top && top->touch_fades(), *input_);
+        touch_switches_.update(dt, touch_.controls(), !modal && top ? top->touch_switches() : input::TouchSwitches::Shown{});
     }
     gt3r::PadState scripted = scripted_keys();
     if (back_pressed_) { // (Android's back button, this frame only)
@@ -782,6 +785,12 @@ SDL_AppResult App::iterate() {
     if (touch_ui_) {
         touch_.set_safe_area(safe_area_window());
         touch_.render(*ui_);
+        for (size_t i = 0; i < input::TouchSwitches::kCount; ++i)
+            if (gt3r::TouchControls& c = touch_switches_.layouts()[i]; c.visible())
+                touch_.draw_whole_window(*ui_, c, [&](float dx, float dy) {
+                    gt3r::draw_touch_controls(*ui_, c, dx, dy);
+                    draw_touch_symbol(*ui_, c, input::TouchSwitches::Which(i), dx, dy);
+                });
     }
     draw_fps(!game);
 #if GT3R_XR
@@ -890,6 +899,22 @@ bool App::screen_takes_touch(const SDL_Event& local) const {
     return false;
 }
 
+// A finger on GHOST or LINE, and the mouse SDL makes of it: theirs, neither the controls' nor the screen's.
+bool App::touch_switch_event(const SDL_Event& e) {
+    switch (e.type) {
+    case SDL_EVENT_FINGER_DOWN: return e.tfinger.touchID != SDL_MOUSE_TOUCHID && touch_switches_.finger_down(e.tfinger.fingerID, e.tfinger.x, e.tfinger.y, e.tfinger.pressure);
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED: touch_switches_.finger_up(e.tfinger.fingerID); return false;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN: return switch_mouse_ = e.button.which == SDL_TOUCH_MOUSEID && touch_switches_.hit(e.button.x, e.button.y);
+    case SDL_EVENT_MOUSE_MOTION: return switch_mouse_ && e.motion.which == SDL_TOUCH_MOUSEID;
+    case SDL_EVENT_MOUSE_BUTTON_UP: return e.button.which == SDL_TOUCH_MOUSEID && std::exchange(switch_mouse_, false);
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+    case SDL_EVENT_WINDOW_FOCUS_LOST: touch_switches_.release_all(), switch_mouse_ = false; return false;
+    default: return false;
+    }
+}
+
 SDL_AppResult App::event(const SDL_Event& e) {
     if (e.type == SDL_EVENT_QUIT) return SDL_APP_SUCCESS;
     // Android's back button: not a key of the controls (where it would be Triangle, a race's reverse too, held as long as the system
@@ -942,6 +967,7 @@ SDL_AppResult App::event(const SDL_Event& e) {
     if (xr_) mirror_pointer(local);
 #endif
     static const std::vector<gt3r::UiRect> kNone;
+    if (touch_ui_ && !screen_takes_touch(local) && touch_switch_event(local)) return SDL_APP_CONTINUE;
     if (touch_ui_ && !screen_takes_touch(local) && touch_.event(local, ui_ ? ui_->touch_first() : kNone))
         return SDL_APP_CONTINUE; // a finger on the on-screen controls
     if (!scripted_) pointer_.event(local); // (a scripted run's mouse is its script's)

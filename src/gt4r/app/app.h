@@ -14,6 +14,7 @@
 #include "gt4r/audio/app_sound.h"
 #include "gt4r/audio/your_music.h"
 #include "gt4r/disc/disc.h"
+#include "gt4r/input/touch_switches.h"
 #include "gt4r/formats/db/specdb.h"
 #include "gt4r/race/course_ahead.h"
 #include "gt4r/settings/run_mode.h"
@@ -84,6 +85,8 @@ public:
     // The driving layout shows NOS, held the nitrous (input/player_controls.h kNitrousControl): while the player's own car,
     // driven, has nitrous to fire.
     virtual bool touch_nitrous() const { return false; }
+    // The driving layout shows GHOST, LINE (input/touch_switches.h): while the run driven has a ghost, a driving line.
+    virtual input::TouchSwitches::Shown touch_switches() const { return {}; }
     // A finger that goes down at (x, y), UI units, on something of this screen's own drawn over the on-screen controls (the pit
     // stop menu's items over the driving controls): this screen gets it, the controls do not.
     virtual bool takes_touch(float /*x*/, float /*y*/) const { return false; }
@@ -187,6 +190,8 @@ public:
         std::vector<SDL_FRect> out;
         if (touch_ui_)
             for (const gt3r::TouchRect& r : touch_.control_bounds()) out.push_back({r.x, r.y, r.w, r.h});
+        for (const gt3r::TouchControls& c : touch_switches_.layouts())
+            for (const gt3r::TouchRect& r : c.control_bounds()) out.push_back({r.x, r.y, r.w, r.h});
         return out;
     }
     // The page's "< Back" (page_header) as drawn this frame, UI units: a click or tap on it is Triangle on the next.
@@ -209,6 +214,8 @@ public:
     }
     // The on-screen controls' CAM held this frame (input::take_touch_camera): the race's Change view.
     bool touch_camera() const { return touch_camera_; }
+    // The on-screen GHOST or LINE held this frame: the race's kGhost, kBestLine.
+    bool touch_switch(input::TouchSwitches::Which w) const { return touch_ui_ && touch_switches_.held(w); }
     // A control of the on-screen controls held this frame, by its key ("drive.pause"); none without them.
     bool touch_held(std::string_view key) {
         if (!touch_ui_) return false;
@@ -348,6 +355,9 @@ private:
     gt3r::TouchOverlay touch_;
     bool touch_top_row_ = false;
     bool touch_camera_ = false; // (touch_camera)
+    input::TouchSwitches touch_switches_; // GHOST and LINE
+    bool switch_mouse_ = false;           // the mouse SDL makes of a finger went down on one of them
+    bool touch_switch_event(const SDL_Event& local);
     void place_touch_top(bool row); // the menu layout's top buttons at the sides (the game's menus) or in a row (races)
     gt3r::UiRect back_button_{};          // the page's "< Back" as last drawn (set_back_button), empty when none
     std::optional<gt3r::platform::DisplayInsets> display_insets_;
